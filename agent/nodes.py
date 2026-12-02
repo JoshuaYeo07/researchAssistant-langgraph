@@ -1,0 +1,56 @@
+import re
+from typing import Callable, Literal
+
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+
+from agent.state import ResearchState
+from agent.tools import TOOLS
+
+MAX_TOOL_ROUNDS = 5
+
+PLANNER_PROMPT = "Break the user's latest question into 1-4 short research steps. Reply with a numbered list only."
+RESEARCHER_PROMPT = "You are a researcher. Use the search_docs tool to gather evidence for this plan:\n{plan}\nWhen you have enough, reply 'Research complete.' without calling a tool."
+RESPONDER_PROMPT = "Answer the user's latest question using only the search results in this conversation. After each fact, cite the [source: <file>.md] tag of the result it came from. If the results do not cover the question, say you could not find it in the documents."
+
+
+def parse_plan(text: str) -> list[str]:
+    lines = (re.sub(r"^\s*(\d+[.)]|[-*])\s*", "", line).strip() for line in text.splitlines())
+    return [line for line in lines if line]
+
+
+def tool_rounds(messages: list[BaseMessage]) -> int:
+    last_human = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=-1)
+    return sum(isinstance(m, AIMessage) and bool(m.tool_calls) for m in messages[last_human + 1:])
+
+
+def route_after_research(state: ResearchState) -> Literal["tools", "responder"]:
+    last = state["messages"][-1]
+    return "tools" if isinstance(last, AIMessage) and last.tool_calls else "responder"
+
+
+def make_planner(llm) -> Callable[[ResearchState], dict]:
+    def planner(state: ResearchState) -> dict:
+        reply = llm.bind_tools(TOOLS, tool_choice="none").invoke(
+            [SystemMessage(PLANNER_PROMPT), *state["messages"]])
+        return {"plan": parse_plan(reply.content)}
+    return planner
+
+
+def make_researcher(llm) -> Callable[[ResearchState], dict]:
+    def researcher(state: ResearchState) -> dict:
+        # The only cap enforcement: skipping the model keeps every tool call paired with a result.
+        if tool_rounds(state["messages"]) >= MAX_TOOL_ROUNDS:
+            return {}
+        plan = "\n".join(f"- {step}" for step in state["plan"])
+        reply = llm.bind_tools(TOOLS).invoke(
+            [SystemMessage(RESEARCHER_PROMPT.format(plan=plan)), *state["messages"]])
+        return {"messages": [reply]}
+    return researcher
+
+
+def make_responder(llm) -> Callable[[ResearchState], dict]:
+    def responder(state: ResearchState) -> dict:
+        reply = llm.bind_tools(TOOLS, tool_choice="none").invoke(
+            [SystemMessage(RESPONDER_PROMPT), *state["messages"]])
+        return {"messages": [reply]}
+    return responder
