@@ -3,3 +3,4 @@ langgraph-checkpoint-sqlite
 langchain-core
 langchain-openai
 python-dotenv
+pytest
