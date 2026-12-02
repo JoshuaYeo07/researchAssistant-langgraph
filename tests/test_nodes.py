@@ -1,5 +1,14 @@
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from agent.nodes import parse_plan, tool_rounds, route_after_research, MAX_TOOL_ROUNDS
+from agent.nodes import parse_plan, tool_rounds, route_after_research, MAX_TOOL_ROUNDS, make_planner, make_researcher
+from tests.fakes import FakeLLM
+
+def test_researcher_drops_final_text_reply():
+    llm = FakeLLM(messages=iter([AIMessage("Research complete.")]))
+    assert make_researcher(llm)({"messages": [HumanMessage("q")], "plan": ["x"]}) == {}
+
+def test_planner_reads_text_from_content_blocks():
+    llm = FakeLLM(messages=iter([AIMessage(content=[{"type": "text", "text": "1. Find X"}])]))
+    assert make_planner(llm)({"messages": [HumanMessage("q")]}) == {"plan": ["Find X"]}
 
 def call(i):
     return AIMessage("", tool_calls=[{"name": "search_docs", "args": {"query": "x"}, "id": f"c{i}"}])

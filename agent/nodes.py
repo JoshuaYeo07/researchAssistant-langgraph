@@ -32,7 +32,7 @@ def make_planner(llm) -> Callable[[ResearchState], dict]:
     def planner(state: ResearchState) -> dict:
         reply = llm.bind_tools(TOOLS, tool_choice="none").invoke(
             [SystemMessage(PLANNER_PROMPT), *state["messages"]])
-        return {"plan": parse_plan(reply.content)}
+        return {"plan": parse_plan(reply.text)}  # .text: Gemini returns content as a list of blocks
     return planner
 
 
@@ -44,7 +44,8 @@ def make_researcher(llm) -> Callable[[ResearchState], dict]:
         plan = "\n".join(f"- {step}" for step in state["plan"])
         reply = llm.bind_tools(TOOLS).invoke(
             [SystemMessage(RESEARCHER_PROMPT.format(plan=plan)), *state["messages"]])
-        return {"messages": [reply]}
+        # Drop the closing "Research complete." text: Gemini rejects a request whose last turn is the model's.
+        return {"messages": [reply]} if reply.tool_calls else {}
     return researcher
 
 
