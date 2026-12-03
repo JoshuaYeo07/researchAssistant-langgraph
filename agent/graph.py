@@ -1,3 +1,4 @@
+"""Wires the nodes into the graph: planner -> researcher <-> tools -> responder."""
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
@@ -6,10 +7,11 @@ from agent.tools import TOOLS
 
 
 class ResearchState(MessagesState):
-    plan: list[str]
+    plan: list[str]  # research steps from the planner; messages (from MessagesState) hold the chat and tool results
 
 
 def build_graph(llm, checkpointer=None):
+    """Compile the research graph. Pass a checkpointer to keep each thread's history between calls."""
     g = StateGraph(ResearchState)
     g.add_node("planner", make_planner(llm))
     g.add_node("researcher", make_researcher(llm))

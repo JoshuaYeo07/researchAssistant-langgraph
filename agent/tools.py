@@ -1,3 +1,4 @@
+"""The agent's two search tools: arXiv research papers and Tavily web search. Each result is tagged [source: <url>]."""
 import json
 import os
 import urllib.parse
@@ -18,14 +19,15 @@ def parse_arxiv(feed_xml):
 
 
 def fetch_arxiv(query):
-    # arXiv ORs the words and ranks by relevance, so natural-language queries work.
+    """Top papers for the query from arXiv's free API. arXiv ORs the words and ranks by relevance."""
     params = urllib.parse.urlencode({"search_query": f"all:{query}", "max_results": MAX_RESULTS})
     with urllib.request.urlopen(f"https://export.arxiv.org/api/query?{params}", timeout=20) as resp:
         return parse_arxiv(resp.read())
 
 
 def fetch_web(query):
-    # Tavily's keyless mode needs no account; a free TAVILY_API_KEY raises the rate limit.
+    """Top web pages for the query from Tavily, each trimmed to MAX_PAGE_CHARS."""
+    # Keyless mode needs no account; a free TAVILY_API_KEY raises the rate limit.
     key = os.getenv("TAVILY_API_KEY")
     auth = {"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"}
     body = json.dumps({"query": query, "max_results": MAX_RESULTS}).encode()
@@ -35,6 +37,7 @@ def fetch_web(query):
 
 
 def run_search(fetch, query, label):
+    """Run a fetch function and format its results as [source: <url>] blocks for the model."""
     # Failures go back to the agent as text, so it can try the other tool instead of crashing.
     try:
         results = fetch(query)
