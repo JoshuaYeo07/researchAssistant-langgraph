@@ -55,7 +55,7 @@ The tests run offline: they use a scripted fake model (`tests/fakes.py`) and rep
 main.py             command line chat loop (Gemini + SQLite checkpointer)
 agent/state.py      graph state: messages plus the plan
 agent/tools.py      search_papers (arXiv) and web_search (Tavily) tools
-agent/nodes.py      planner, researcher, responder nodes and routing
+agent/nodes.py      planner, researcher, responder nodes
 agent/graph.py      builds and compiles the LangGraph graph
 tests/              offline tests
 docs/writeup.md     design write-up
