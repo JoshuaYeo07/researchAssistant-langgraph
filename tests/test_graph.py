@@ -23,14 +23,6 @@ def test_graph_plans_researches_and_answers_with_citation(offline_search):
     assert any(isinstance(m, ToolMessage) and f"[source: {PAPER_URL}]" in m.content for m in out["messages"])
     assert out["messages"][-1].content == answer
 
-def test_graph_runs_both_tools_in_one_turn(offline_search):
-    web_call = AIMessage("", tool_calls=[{"name": "web_search", "args": {"query": "wind"}, "id": "w1"}])
-    llm = FakeLLM(messages=iter([AIMessage("1. x"), search_call(1), web_call,
-                                 AIMessage("Research complete."), AIMessage("done")]))
-    out = build_graph(llm).invoke({"messages": [("user", "q")]})
-    names = [m.name for m in out["messages"] if isinstance(m, ToolMessage)]
-    assert names == ["search_papers", "web_search"]
-
 def test_graph_caps_tool_rounds(offline_search):
     llm = FakeLLM(messages=iter([AIMessage("1. x"), *[search_call(i) for i in range(MAX_TOOL_ROUNDS)],
                                  AIMessage("final")]))

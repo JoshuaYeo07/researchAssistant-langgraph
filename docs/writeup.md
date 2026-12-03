@@ -18,7 +18,7 @@ flowchart LR
     tools -.- web[web_search: Tavily search API]
 ```
 
-State (`agent/state.py`) is the message list plus a `plan` list of strings. A SQLite checkpointer saves it after every step, keyed by thread id.
+State (`ResearchState` in `agent/graph.py`) is the message list plus a `plan` list of strings. A SQLite checkpointer saves it after every step, keyed by thread id.
 
 - **planner**: asks the model to split the user's latest question into 1-4 short steps, parsed into `plan`. Tools are bound with `tool_choice="none"`, so it cannot call any.
 - **researcher**: given the plan, the model decides which tool to call and with what query. A tool call goes onto the message list and the conditional edge routes to `tools`; no tool call routes to `responder`.

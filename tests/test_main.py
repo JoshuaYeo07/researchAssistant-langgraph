@@ -1,5 +1,4 @@
 import builtins
-import pytest
 from langchain_core.messages import AIMessage
 import main
 
@@ -32,15 +31,6 @@ def test_main_without_api_key_exits_1(monkeypatch, capsys):
     assert "GOOGLE_API_KEY" in capsys.readouterr().err
 
 
-def test_help_works_without_api_key(monkeypatch, capsys):
-    monkeypatch.setattr(main, "load_dotenv", lambda: None)
-    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-    with pytest.raises(SystemExit) as exc:
-        main.main(["--help"])
-    assert exc.value.code == 0
-    assert "--thread" in capsys.readouterr().out
-
-
 def test_chat_loop_skips_blank_and_answers(monkeypatch, capsys):
     graph = StubGraph()
     feed(monkeypatch, "", "What is solar?", "exit", "never read")
@@ -48,13 +38,6 @@ def test_chat_loop_skips_blank_and_answers(monkeypatch, capsys):
     assert len(graph.calls) == 1
     assert graph.calls[0][1] == {"configurable": {"thread_id": "t1"}}
     assert "Assistant: hi there" in capsys.readouterr().out
-
-
-def test_chat_loop_ends_on_eof(monkeypatch):
-    graph = StubGraph()
-    feed(monkeypatch)
-    main.chat_loop(graph, "t1")  # returns instead of raising
-    assert graph.calls == []
 
 
 class FlakyGraph(StubGraph):

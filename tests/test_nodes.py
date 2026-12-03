@@ -9,6 +9,17 @@ def test_researcher_drops_final_text_reply():
     llm = FakeLLM(messages=iter([AIMessage("Research complete.")]))
     assert make_researcher(llm)({"messages": [HumanMessage("q")], "plan": ["x"]}) == {}
 
+def test_researcher_forces_a_search_only_on_first_round():
+    seen = []
+    class Recording(FakeLLM):
+        def bind_tools(self, tools, **kwargs):
+            seen.append(kwargs.get("tool_choice"))
+            return self
+    researcher = make_researcher(Recording(messages=iter([call(1), AIMessage("done")])))
+    researcher({"messages": [HumanMessage("q")], "plan": ["x"]})
+    researcher({"messages": [HumanMessage("q"), call(1), ToolMessage("r", tool_call_id="c1")], "plan": ["x"]})
+    assert seen == ["any", None]
+
 def test_planner_reads_text_from_content_blocks():
     llm = FakeLLM(messages=iter([AIMessage(content=[{"type": "text", "text": "1. Find X"}])]))
     assert make_planner(llm)({"messages": [HumanMessage("q")]}) == {"plan": ["Find X"]}

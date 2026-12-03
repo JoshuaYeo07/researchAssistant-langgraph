@@ -1,9 +1,12 @@
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from agent.nodes import make_planner, make_researcher, make_responder
-from agent.state import ResearchState
 from agent.tools import TOOLS
+
+
+class ResearchState(MessagesState):
+    plan: list[str]
 
 
 def build_graph(llm, checkpointer=None):

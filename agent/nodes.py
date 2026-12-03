@@ -31,11 +31,14 @@ def make_planner(llm):
 
 def make_researcher(llm):
     def researcher(state):
+        rounds = tool_rounds(state["messages"])
         # Cap: skip the model so the graph moves on to the responder with every tool call answered.
-        if tool_rounds(state["messages"]) >= MAX_TOOL_ROUNDS:
+        if rounds >= MAX_TOOL_ROUNDS:
             return {}
         plan = "\n".join(f"- {step}" for step in state["plan"])
-        reply = llm.bind_tools(TOOLS).invoke([SystemMessage(RESEARCHER_PROMPT.format(plan=plan)), *state["messages"]])
+        # Force one search per question: in long threads Gemini copies earlier "could not find" answers and stops searching.
+        llm_with_tools = llm.bind_tools(TOOLS, tool_choice="any" if rounds == 0 else None)
+        reply = llm_with_tools.invoke([SystemMessage(RESEARCHER_PROMPT.format(plan=plan)), *state["messages"]])
         # Drop the closing "Research complete." text: Gemini rejects a request whose last turn is the model's.
         return {"messages": [reply]} if reply.tool_calls else {}
     return researcher
