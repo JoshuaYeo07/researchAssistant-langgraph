@@ -11,7 +11,7 @@ def test_planner_reads_text_from_content_blocks():
     assert make_planner(llm)({"messages": [HumanMessage("q")]}) == {"plan": ["Find X"]}
 
 def call(i):
-    return AIMessage("", tool_calls=[{"name": "search_docs", "args": {"query": "x"}, "id": f"c{i}"}])
+    return AIMessage("", tool_calls=[{"name": "search_papers", "args": {"query": "x"}, "id": f"c{i}"}])
 
 def test_parse_plan_strips_list_markers():
     assert parse_plan("1. Find X\n2) Find Y\n- Z\n\n") == ["Find X", "Find Y", "Z"]

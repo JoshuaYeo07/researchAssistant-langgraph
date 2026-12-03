@@ -1,28 +1,78 @@
-from agent.tools import search_corpus, search_docs
+import io
+import json
+
+import agent.tools
+from agent.tools import parse_arxiv, search_papers, web_search
+
+FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>http://arxiv.org/abs/2108.00589v1</id>
+    <title>Frequency support for
+      wind turbines</title>
+    <summary>  Wind plants must provide
+      frequency support.  </summary>
+  </entry>
+</feed>"""
 
 
-def test_search_corpus_returns_matching_paragraph_with_filename(corpus):
-    results = search_corpus("solar panels", corpus)
-    assert results[0][0] == "solar.md"
-    assert "solar" in results[0][1].lower()
+def test_parse_arxiv_extracts_title_link_and_abstract():
+    assert parse_arxiv(FEED) == [(
+        "Frequency support for wind turbines",
+        "http://arxiv.org/abs/2108.00589v1",
+        "Wind plants must provide frequency support.",
+    )]
 
 
-def test_search_corpus_is_case_insensitive(corpus):
-    assert search_corpus("SOLAR", corpus)[0][0] == "solar.md"
+def test_parse_arxiv_empty_feed():
+    assert parse_arxiv(b'<feed xmlns="http://www.w3.org/2005/Atom"></feed>') == []
 
 
-def test_search_corpus_no_match_returns_empty(corpus):
-    assert search_corpus("zzzz chromodynamics", corpus) == []
+def test_search_papers_tags_sources(offline_search):
+    out = search_papers.invoke({"query": "solar"})
+    assert out.startswith("[source: http://arxiv.org/abs/1234.5678v1]")
+    assert "Title: Solar cell efficiency" in out
 
 
-def test_search_corpus_missing_dir_returns_empty(tmp_path):
-    assert search_corpus("solar", tmp_path / "nope") == []
+def test_web_search_tags_sources(offline_search):
+    assert "[source: https://example.com/wind]" in web_search.invoke({"query": "wind"})
 
 
-def test_search_docs_tool_tags_sources(corpus):
-    out = search_docs.invoke({"query": "wind turbines"})
-    assert "[source: wind.md]" in out
+def test_fetch_web_sends_key_and_parses_results(monkeypatch):
+    sent = {}
+
+    class FakeResponse(io.BytesIO):
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            return False
+
+    def fake_urlopen(request, timeout):
+        sent["auth"] = request.get_header("Authorization")
+        sent["body"] = json.loads(request.data)
+        return FakeResponse(json.dumps({"results": [
+            {"title": "Wind", "url": "https://example.com/wind", "content": "x" * 5000}]}).encode())
+
+    monkeypatch.setenv("OLLAMA_API_KEY", "test-key")
+    monkeypatch.setattr(agent.tools.urllib.request, "urlopen", fake_urlopen)
+    [(title, url, text)] = agent.tools.fetch_web("wind power")
+    assert sent == {"auth": "Bearer test-key", "body": {"query": "wind power", "max_results": 3}}
+    assert (title, url) == ("Wind", "https://example.com/wind")
+    assert len(text) == agent.tools.MAX_PAGE_CHARS
 
 
-def test_search_docs_tool_reports_no_match(corpus):
-    assert search_docs.invoke({"query": "zzzz chromodynamics"}) == "No matching documents found."
+def test_web_search_without_key_reports_it(monkeypatch):
+    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
+    assert web_search.invoke({"query": "wind"}) == "Web search failed: OLLAMA_API_KEY is not set"
+
+
+def test_search_reports_no_results(monkeypatch):
+    monkeypatch.setattr(agent.tools, "fetch_arxiv", lambda query: [])
+    assert search_papers.invoke({"query": "zzzz"}) == "Paper search found no results."
+
+
+def test_search_failure_returns_message_instead_of_raising(monkeypatch):
+    def down(query):
+        raise ConnectionError("network unreachable")
+    monkeypatch.setattr(agent.tools, "fetch_web", down)
+    assert web_search.invoke({"query": "wind"}) == "Web search failed: network unreachable"

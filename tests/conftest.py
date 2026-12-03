@@ -2,12 +2,12 @@ import pytest
 
 import agent.tools
 
+PAPER = ("Solar cell efficiency", "http://arxiv.org/abs/1234.5678v1", "Solar panels convert sunlight into electricity.")
+PAGE = ("Wind power pros and cons", "https://example.com/wind", "Wind output varies with the weather.")
+
 
 @pytest.fixture
-def corpus(tmp_path, monkeypatch):
-    (tmp_path / "solar.md").write_text(
-        "Solar panels convert sunlight into electricity.\n\nSolar output drops at night.\n"
-    )
-    (tmp_path / "wind.md").write_text("Wind turbines turn moving air into electricity.\n")
-    monkeypatch.setattr(agent.tools, "DOCS_DIR", tmp_path)
-    return tmp_path
+def offline_search(monkeypatch):
+    """Replace both network calls with canned results so tests never go online."""
+    monkeypatch.setattr(agent.tools, "fetch_arxiv", lambda query: [PAPER])
+    monkeypatch.setattr(agent.tools, "fetch_web", lambda query: [PAGE])

@@ -2,37 +2,51 @@
 
 ## Overview
 
-A command line research assistant built on LangGraph. It answers questions from a small local document corpus (`data/corpus/`: solar, wind, batteries), cites the file each fact came from as `[source: solar.md]`, and remembers the conversation per thread across runs. The model is Google Gemini through `langchain-google-genai`.
+A command line research assistant built on LangGraph. It takes a research question, plans the research, searches arXiv papers and the web, and answers with a `[source: <url>]` citation after each fact. Conversations are saved per thread, so follow-up questions remember earlier turns, including across runs. The model is Google Gemini through `langchain-google-genai`.
 
 ## Architecture
 
+```mermaid
+flowchart LR
+    START([START]) --> planner
+    planner --> researcher
+    researcher -->|tool call requested| tools
+    tools --> researcher
+    researcher -->|no tool call, or 5 rounds used| responder
+    responder --> END([END])
+    tools -.- papers[search_papers: arXiv API]
+    tools -.- web[web_search: Ollama web search API]
 ```
-START → planner → researcher ⇄ tools → responder → END
-```
 
-State (`agent/state.py`) is the message list plus a `plan` list of strings.
+State (`agent/state.py`) is the message list plus a `plan` list of strings. A SQLite checkpointer saves it after every step, keyed by thread id.
 
-- **planner**: asks the model to split the user's latest question into 1-4 short steps. The reply is parsed into `plan`. Tools are bound with `tool_choice="none"`, so it cannot call any.
-- **researcher**: given the plan, the model decides whether to call `search_docs`. If it requests a tool, the call goes onto the message list and the graph routes to `tools`. If it does not, the graph routes to `responder`.
-- **tools**: LangGraph's prebuilt `ToolNode` runs `search_docs` and appends the result, then control returns to the researcher.
-- **responder**: answers using only the search results in the conversation, citing the `[source: ...]` tag after each fact. If the results do not cover the question, it says so.
+- **planner**: asks the model to split the user's latest question into 1-4 short steps, parsed into `plan`. Tools are bound with `tool_choice="none"`, so it cannot call any.
+- **researcher**: given the plan, the model decides which tool to call and with what query. A tool call goes onto the message list and the conditional edge routes to `tools`; no tool call routes to `responder`.
+- **tools**: LangGraph's prebuilt `ToolNode` runs the requested tool(s) and appends the results, then control returns to the researcher, which can search again based on what it found.
+- **responder**: answers using only the search results in the conversation, citing the `[source: <url>]` tag of each result it uses. If the results do not cover the question, it says so.
 
-## Design choices
+## Design decisions and trade-offs
 
-- **Keyword search, not embeddings.** `search_docs` scores each paragraph by how many query words (longer than 2 characters) it contains and returns the top 3. For three short documents this is predictable, needs no extra service or model, and is easy to test. The code notes when to upgrade.
+- **Two real search tools.** `search_papers` queries arXiv's official API for papers (title, abstract, link). `web_search` queries Ollama's web search API for general pages. Both are plain HTTP calls with the standard library, so they add no dependencies. Trade-off: arXiv ranks by word overlap, so loosely worded queries can return off-topic papers; the researcher can retry with a better query.
+- **Tool failures become text, not exceptions.** Each tool catches network, quota and missing-key errors and returns `"... failed: <reason>"` to the model. The agent then uses the other tool or says it could not find the answer. Model-call failures are caught in `main.py`, which prints one `Error:` line and keeps the chat open.
+- **Citations as tags in the tool output.** Every result starts with `[source: <url>]`, and the responder prompt tells the model to copy that tag after each fact. This is simple and needs no post-processing, but it relies on the model following the instruction.
 - **5-round tool cap, enforced in the researcher.** `tool_rounds` counts tool-calling turns since the last user message. At 5, the researcher skips the model and returns nothing, so the router sends the graph to the responder. Skipping the model, rather than cutting a request off, keeps every tool call paired with its result.
-- **Model injected.** `build_graph(llm, checkpointer)` takes the model as an argument. Tests pass a scripted fake model, so the suite runs offline with no key.
-- **SQLite checkpointer, one thread per conversation.** `main.py` opens `checkpoints.db` with `SqliteSaver` and passes `--thread` as the thread id. Same name resumes the same history, including across runs.
-- **Gemini free tier.** The model is set by `GEMINI_MODEL` (default `gemini-3.5-flash-lite`) so it can be swapped when one model is overloaded or out of quota. Failures print an `Error:` line and the chat continues; the client retries at most twice.
+- **Model injected.** `build_graph(llm, checkpointer)` takes the model as an argument. Tests pass a scripted fake model and replace the two network calls with canned results, so the suite runs offline with no keys.
+- **SQLite checkpointer, one thread per conversation.** `main.py` opens `checkpoints.db` with `SqliteSaver` and passes `--thread` as the thread id. The same name resumes the same history.
+- **Free tiers only.** Gemini's free tier covers the model. Gemini's built-in Google Search grounding was the first choice for web search, but it returned 429 on every free-tier model, so web search uses Ollama's free API instead.
 
-## Gemini-specific notes
+## One challenge and how I solved it
 
-- Replies can arrive as a list of content blocks rather than a plain string, so the code reads `.text` instead of `.content`.
-- Gemini rejects a request whose last turn is the model's own. When the researcher finishes without a tool call, its closing text reply ("Research complete.") would be that last turn, so the researcher drops it and returns nothing. The responder's request then ends on the user's message or a tool result.
+The first real Gemini run failed with `Model ... does not support model prefilling`. The researcher ends its loop by replying "Research complete." without a tool call. That reply was saved to the message list, so the responder's request ended with a model turn, and Gemini rejects any request whose last turn is its own.
 
-## Limitations and next steps
+I traced the message list at the point of failure, confirmed the last message was the researcher's text reply, and changed the researcher to keep a reply only when it contains tool calls (`return {"messages": [reply]} if reply.tool_calls else {}`). The routing still works, because the router only looks at whether the last message has tool calls. A unit test (`test_researcher_drops_final_text_reply`) pins the behaviour.
 
-- Keyword search has no stemming or synonyms, and it counts stopwords such as "the" and "and" as matches, which can pull in irrelevant paragraphs. Embeddings, or at least a stopword list, would fix this.
-- The only tool is local document search. A web search tool would let it answer beyond the corpus.
-- Output is printed once the whole answer is ready; streaming tokens would feel faster.
-- Retries and error handling are minimal: a failed turn prints an error and the user asks again.
+A second, smaller one: Gemini returns message content as a list of blocks rather than a string, which broke plan parsing. Reading `.text` instead of `.content` fixed it.
+
+## What I would improve with more time
+
+- **Streaming.** Print tokens and tool calls as they happen; today the answer appears only when the whole graph finishes.
+- **Read full papers.** Fetch and chunk the PDF for the most relevant arXiv hits instead of only the abstract.
+- **Check citations.** Verify that every `[source: ...]` in the answer matches a URL that a tool actually returned, and drop or flag any that do not.
+- **Retries with backoff** for search rate limits, and a cache so repeated queries in a thread do not hit the APIs again.
+- **A web UI** (for example LangGraph Studio or a small FastAPI page) instead of the command line.

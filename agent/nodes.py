@@ -9,8 +9,8 @@ from agent.tools import TOOLS
 MAX_TOOL_ROUNDS = 5
 
 PLANNER_PROMPT = "Break the user's latest question into 1-4 short research steps. Reply with a numbered list only."
-RESEARCHER_PROMPT = "You are a researcher. Use the search_docs tool to gather evidence for this plan:\n{plan}\nWhen you have enough, reply 'Research complete.' without calling a tool."
-RESPONDER_PROMPT = "Answer the user's latest question using only the search results in this conversation. After each fact, cite the [source: <file>.md] tag of the result it came from. If the results do not cover the question, say you could not find it in the documents."
+RESEARCHER_PROMPT = "You are a researcher. Use search_papers (arXiv research papers) and web_search (the web) to gather evidence for this plan:\n{plan}\nWhen you have enough, reply 'Research complete.' without calling a tool."
+RESPONDER_PROMPT = "Answer the user's latest question using only the search results in this conversation. After each fact, cite the [source: <url>] tag of the result it came from. If the results do not cover the question, say you could not find it."
 
 
 def parse_plan(text: str) -> list[str]:
