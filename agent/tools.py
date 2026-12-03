@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from langchain_core.tools import tool
 
 ARXIV_URL = "https://export.arxiv.org/api/query"
-OLLAMA_SEARCH_URL = "https://ollama.com/api/web_search"
+TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 ATOM = "{http://www.w3.org/2005/Atom}"
 MAX_RESULTS = 3
 MAX_PAGE_CHARS = 1500  # web results can be whole pages; keep the prompt small
@@ -34,13 +34,13 @@ def fetch_arxiv(query: str) -> list[Result]:
 
 
 def fetch_web(query: str) -> list[Result]:
-    key = os.getenv("OLLAMA_API_KEY")
-    if not key:
-        raise RuntimeError("OLLAMA_API_KEY is not set")
+    # Tavily's keyless mode needs no account; a free TAVILY_API_KEY raises the rate limit.
+    key = os.getenv("TAVILY_API_KEY")
+    auth = {"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"}
     request = urllib.request.Request(
-        OLLAMA_SEARCH_URL,
+        TAVILY_SEARCH_URL,
         data=json.dumps({"query": query, "max_results": MAX_RESULTS}).encode(),
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", **auth},
     )
     with urllib.request.urlopen(request, timeout=20) as resp:
         results = json.load(resp)["results"]

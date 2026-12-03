@@ -38,32 +38,42 @@ def test_web_search_tags_sources(offline_search):
     assert "[source: https://example.com/wind]" in web_search.invoke({"query": "wind"})
 
 
-def test_fetch_web_sends_key_and_parses_results(monkeypatch):
+class FakeResponse(io.BytesIO):
+    def __enter__(self):
+        return self
+    def __exit__(self, *exc):
+        return False
+
+
+def capture_tavily(monkeypatch):
     sent = {}
 
-    class FakeResponse(io.BytesIO):
-        def __enter__(self):
-            return self
-        def __exit__(self, *exc):
-            return False
-
     def fake_urlopen(request, timeout):
-        sent["auth"] = request.get_header("Authorization")
+        sent["headers"] = {k.lower(): v for k, v in request.header_items()}
         sent["body"] = json.loads(request.data)
         return FakeResponse(json.dumps({"results": [
             {"title": "Wind", "url": "https://example.com/wind", "content": "x" * 5000}]}).encode())
 
-    monkeypatch.setenv("OLLAMA_API_KEY", "test-key")
     monkeypatch.setattr(agent.tools.urllib.request, "urlopen", fake_urlopen)
+    return sent
+
+
+def test_fetch_web_with_key_sends_bearer_and_parses_results(monkeypatch):
+    sent = capture_tavily(monkeypatch)
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
     [(title, url, text)] = agent.tools.fetch_web("wind power")
-    assert sent == {"auth": "Bearer test-key", "body": {"query": "wind power", "max_results": 3}}
+    assert sent["headers"]["authorization"] == "Bearer test-key"
+    assert sent["body"] == {"query": "wind power", "max_results": 3}
     assert (title, url) == ("Wind", "https://example.com/wind")
     assert len(text) == agent.tools.MAX_PAGE_CHARS
 
 
-def test_web_search_without_key_reports_it(monkeypatch):
-    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
-    assert web_search.invoke({"query": "wind"}) == "Web search failed: OLLAMA_API_KEY is not set"
+def test_fetch_web_without_key_uses_keyless_mode(monkeypatch):
+    sent = capture_tavily(monkeypatch)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    agent.tools.fetch_web("wind power")
+    assert sent["headers"]["x-tavily-access-mode"] == "keyless"
+    assert "authorization" not in sent["headers"]
 
 
 def test_search_reports_no_results(monkeypatch):

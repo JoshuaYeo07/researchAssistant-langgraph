@@ -15,7 +15,7 @@ flowchart LR
     researcher -->|no tool call, or 5 rounds used| responder
     responder --> END([END])
     tools -.- papers[search_papers: arXiv API]
-    tools -.- web[web_search: Ollama web search API]
+    tools -.- web[web_search: Tavily search API]
 ```
 
 State (`agent/state.py`) is the message list plus a `plan` list of strings. A SQLite checkpointer saves it after every step, keyed by thread id.
@@ -27,13 +27,13 @@ State (`agent/state.py`) is the message list plus a `plan` list of strings. A SQ
 
 ## Design decisions and trade-offs
 
-- **Two real search tools.** `search_papers` queries arXiv's official API for papers (title, abstract, link). `web_search` queries Ollama's web search API for general pages. Both are plain HTTP calls with the standard library, so they add no dependencies. Trade-off: arXiv ranks by word overlap, so loosely worded queries can return off-topic papers; the researcher can retry with a better query.
+- **Two real search tools.** `search_papers` queries arXiv's official API for papers (title, abstract, link). `web_search` queries Tavily's search API for general pages, in keyless mode unless `TAVILY_API_KEY` is set. Both are plain HTTP calls with the standard library, so they add no dependencies, and neither needs a key, so a reviewer only needs a Gemini key. Trade-off: arXiv ranks by word overlap, so loosely worded queries can return off-topic papers; the researcher can retry with a better query.
 - **Tool failures become text, not exceptions.** Each tool catches network, quota and missing-key errors and returns `"... failed: <reason>"` to the model. The agent then uses the other tool or says it could not find the answer. Model-call failures are caught in `main.py`, which prints one `Error:` line and keeps the chat open.
 - **Citations as tags in the tool output.** Every result starts with `[source: <url>]`, and the responder prompt tells the model to copy that tag after each fact. This is simple and needs no post-processing, but it relies on the model following the instruction.
 - **5-round tool cap, enforced in the researcher.** `tool_rounds` counts tool-calling turns since the last user message. At 5, the researcher skips the model and returns nothing, so the router sends the graph to the responder. Skipping the model, rather than cutting a request off, keeps every tool call paired with its result.
 - **Model injected.** `build_graph(llm, checkpointer)` takes the model as an argument. Tests pass a scripted fake model and replace the two network calls with canned results, so the suite runs offline with no keys.
 - **SQLite checkpointer, one thread per conversation.** `main.py` opens `checkpoints.db` with `SqliteSaver` and passes `--thread` as the thread id. The same name resumes the same history.
-- **Free tiers only.** Gemini's free tier covers the model. Gemini's built-in Google Search grounding was the first choice for web search, but it returned 429 on every free-tier model, so web search uses Ollama's free API instead.
+- **Free tiers only.** Gemini's free tier covers the model. Choosing a free web search took several tries: Gemini's built-in Google Search grounding returned 429 on every free-tier model, the DuckDuckGo scraper library hit a bot challenge and 30-60 second timeouts, Groq's search models had been retired, and Ollama's search API returned 402 Payment Required. Tavily's keyless mode was the first that worked with no account.
 
 ## One challenge and how I solved it
 
